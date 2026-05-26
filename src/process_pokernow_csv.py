@@ -6,7 +6,9 @@ import re
 from pathlib import Path
 
 
-START_RE = re.compile(r"-- starting hand #(\d+) \(id: ([^)]+)\)")
+START_RE = re.compile(
+    r"-- starting hand #(\d+) \(id: ([^)]+)\).*\(dealer:\s*\"(.+?)\"\)"
+)
 PLAYER_ACTION_RE = re.compile(
     r'^"(?P<player>.+?)" (?P<action>folds|checks|calls|bets|raises to)(?: (?P<amount>\d+))?(?: .*)?$'
 )
@@ -16,10 +18,9 @@ POST_RE = re.compile(
 FLOP_RE = re.compile(r"^Flop:\s+\[(.+)\]$")
 TURN_RE = re.compile(r"^Turn:\s+(.+) \[(.+)\]$")
 RIVER_RE = re.compile(r"^River:\s+(.+) \[(.+)\]$")
-PLAYER_STACKS_RE = re.compile(
-    r'Player stacks:\s+#\d+\s+"(.+?)"\s+\((\d+)\)\s+\|\s+#\d+\s+"(.+?)"\s+\((\d+)\)'
-)
+STACK_SEGMENT_RE = re.compile(r'#(\d+)\s+"(.+?)"\s+\((\d+)\)')
 UNCALLED_RE = re.compile(r'^Uncalled bet of (\d+) returned to "(.+?)"$')
+SHOW_CARD_RE = re.compile(r'^"(.+?)" shows a ')
 COLLECTED_RE = re.compile(r'^"(.+?)" collected (\d+) from pot(?:.*)$')
 
 
@@ -45,28 +46,41 @@ def parse_hands(csv_path: Path):
             current = {
                 "hand_no": int(m_start.group(1)),
                 "hand_id": m_start.group(2),
+                "dealer": m_start.group(3),
                 "start_at": ts,
                 "events": [],
                 "sb_player": None,
                 "bb_player": None,
                 "start_stacks": {},
+                "seats": {},
             }
             continue
 
         if current is None:
             continue
 
-        if (
-            entry.startswith("-- ending hand")
-            or " shows a " in entry
-            or entry.startswith("The admin ")
-        ):
+        if entry.startswith("-- ending hand") or entry.startswith("The admin "):
             continue
 
-        m_stacks = PLAYER_STACKS_RE.match(entry)
-        if m_stacks:
-            p1, s1, p2, s2 = m_stacks.groups()
-            current["start_stacks"] = {p1: int(s1), p2: int(s2)}
+        if " shows a " in entry:
+            m_show = SHOW_CARD_RE.match(entry)
+            event = {
+                "at": ts,
+                "order": order,
+                "raw": entry,
+                "kind": "show_card",
+                "player": m_show.group(1) if m_show else "",
+            }
+            current["events"].append(event)
+            continue
+
+        # Detect player-stacks line by looking for the pattern.
+        if entry.startswith("Player stacks:"):
+            segments = STACK_SEGMENT_RE.findall(entry)
+            for seat_str, name, chips_str in segments:
+                seat = int(seat_str)
+                current["seats"][name] = seat
+                current["start_stacks"][name] = int(chips_str)
             continue
 
         event = {"at": ts, "order": order, "raw": entry}
@@ -172,6 +186,7 @@ def to_structured_actions(hands):
     for hand in hands:
         street = "preflop"
         seq_in_hand = 0
+        all_players = list(hand["start_stacks"].keys())
         for event in hand["events"]:
             if event["kind"] == "street_start":
                 street = event["street"]
@@ -179,9 +194,12 @@ def to_structured_actions(hands):
             out["street"] = out.get("street", street)
             out["hand_no"] = hand["hand_no"]
             out["hand_id"] = hand["hand_id"]
+            out["dealer"] = hand["dealer"]
             out["sb_player"] = hand["sb_player"]
             out["bb_player"] = hand["bb_player"]
-            out["start_stacks"] = hand.get("start_stacks", {})
+            out["start_stacks"] = dict(hand.get("start_stacks", {}))
+            out["seats"] = dict(hand.get("seats", {}))
+            out["all_players"] = all_players
             out["seq_in_hand"] = seq_in_hand
             seq_in_hand += 1
             structured_actions.append(out)

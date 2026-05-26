@@ -26,9 +26,13 @@ python3 "src/stats_pot_types.py" "$STRUCTURED" > "output/pot_types.txt"
 python3 "src/stats_srp_barrels.py" "$STRUCTURED" > "output/srp_barrels.txt"
 python3 "src/stats_action_lines.py" "$HAND_LINES" > "output/action_lines.txt"
 
+echo "4) Compute player stats..."
+python3 "src/compute_player_stats.py" "$STRUCTURED" -a aliases_example.json -o "output/player_stats.txt"
+
 echo "Done."
 echo "Outputs:"
 echo "  output/pot_types.txt"
 echo "  output/srp_barrels.txt"
 echo "  output/action_lines.txt"
+echo "  output/player_stats.txt"
 
